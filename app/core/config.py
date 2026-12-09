@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     llm_model_intervention: str = "PLACEHOLDER_MODEL"
 
     # Embeddings
+    # Embeddings may live on a different provider than chat (e.g. chat on DeepSeek, which has no
+    # embeddings endpoint). Empty = reuse LLM_BASE_URL / LLM_API_KEY.
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
     embedding_model: str = "gemini-embedding-001"
     embedding_dimensions: int = 768
 

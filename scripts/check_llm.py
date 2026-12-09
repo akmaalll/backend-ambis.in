@@ -17,6 +17,7 @@ import asyncio
 from uuid import uuid4
 
 from app.core.config import settings
+from app.core.embedding import embedding_endpoint
 from app.core.llm_client import LLMClient, LLMResponseError
 from app.models.curriculum import Exercise
 from app.tools.intervention_generator import InterventionGenerator
@@ -69,8 +70,11 @@ async def main() -> int:
         except LLMResponseError as exc:
             failures += not _report(False, "chat + json_object", str(exc)[:200])
 
+        embed_url, embed_key = embedding_endpoint()
+        same_provider = (embed_url, embed_key) == (settings.llm_base_url, settings.llm_api_key)
+        embed_client = client if same_provider else LLMClient(embed_url, embed_key)
         try:
-            vectors = await client.embed(["pecahan"], model=settings.embedding_model, dimensions=settings.embedding_dimensions)
+            vectors = await embed_client.embed(["pecahan"], model=settings.embedding_model, dimensions=settings.embedding_dimensions)
             _report(len(vectors[0]) == settings.embedding_dimensions, "embeddings (non-critical)", f"dim={len(vectors[0])}")
         except LLMResponseError as exc:
             _report(False, "embeddings (non-critical: RAG/backfill only)", str(exc)[:200])
