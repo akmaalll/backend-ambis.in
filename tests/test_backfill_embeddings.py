@@ -82,6 +82,8 @@ def wired(monkeypatch):
         client = FakeLLMClient()
 
         monkeypatch.setattr(backfill.settings, "llm_base_url", base_url)
+        monkeypatch.setattr(backfill.settings, "embedding_base_url", "")
+        monkeypatch.setattr(backfill.settings, "embedding_api_key", "")
         monkeypatch.setattr(backfill.settings, "llm_api_key", "test-key")
         monkeypatch.setattr(backfill.settings, "embedding_model", "gemini-embedding-001")
         monkeypatch.setattr(backfill.settings, "embedding_dimensions", 768)

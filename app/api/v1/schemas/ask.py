@@ -29,8 +29,17 @@ class VisualAskRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500)
 
 
+class SourceRef(BaseModel):
+    """A book passage that was handed to the model as grounding (not proof the answer used it)."""
+
+    label: str
+    bagian: str
+    halaman: list[int]
+
+
 class VisualAskResponse(BaseModel):
     visual: dict
     references: list[str] = []
+    sources: list[SourceRef] = []
     degraded: bool = False
     processing_time_ms: int
