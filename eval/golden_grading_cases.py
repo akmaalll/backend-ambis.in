@@ -35,7 +35,7 @@ GOLDEN_GRADING_CASES = [
     ("17/20", True, None),
     ("17/20 kg", True, None),
     ("4/9", False, "conceptual"),  # ADDS_NUM_DENOM_DIRECTLY: 3+1 / 5+4
-    ("16/20", False, "conceptual"),  # WRONG_LCM: 1/4 miscoverted to 4/20 instead of 5/20
+    ("16/20", False, "calculation"),  # WRONG_LCM slip: 1/4 miscoverted to 4/20 instead of 5/20 (arithmetic; diagnosis still expects WRONG_LCM)
     ("34/40", False, "procedural"),  # FORGETS_SIMPLIFY: correct value, not simplest form
     ("18/20", False, "calculation"),  # arithmetic slip, right method
     ("17/19", False, "calculation"),  # arithmetic slip in the sum
