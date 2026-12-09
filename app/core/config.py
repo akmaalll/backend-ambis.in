@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     retrieval_threshold_keyword: float = 0.5
     # Chunks handed to the LLM as grounding (rag-experiment: the right chunk is often rank 2-3).
     retrieval_top_k: int = 3
+    # Seconds to reuse a validated Ask canvas for the same normalized question (0 = off).
+    ask_cache_ttl_seconds: int = 3600
 
     # Multi-AI Provider Keys
     gemini_api_key: str = ""
