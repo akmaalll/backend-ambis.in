@@ -72,6 +72,7 @@ class Diagnostician:
         prompt = render_prompt(
             "misconception_hypothesis",
             question=exercise.question,
+            correct_answer=exercise.correct_answer,
             student_answer=student_answer,
             candidate_misconceptions=candidates,
         )
