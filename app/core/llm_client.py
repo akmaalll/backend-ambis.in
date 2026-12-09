@@ -22,6 +22,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 
 import httpx
 
@@ -29,6 +30,30 @@ logger = logging.getLogger(__name__)
 
 _MAX_ATTEMPTS = 3
 _BASE_BACKOFF_SECONDS = 0.5
+# A rate-limit (429) wait longer than this is not worth holding the caller for.
+_MAX_RATE_LIMIT_WAIT_SECONDS = 15.0
+
+
+def _rate_limit_delay(response: httpx.Response) -> float | None:
+    """Seconds to wait before retrying a 429, or None when waiting will not help:
+    a daily quota ("PerDay"), or a suggested wait above the cap."""
+    text = response.text or ""
+    if "PerDay" in text:
+        return None
+    delay: float | None = None
+    header = response.headers.get("retry-after")
+    if header:
+        try:
+            delay = float(header)
+        except ValueError:
+            delay = None
+    if delay is None:
+        match = re.search(r'"retryDelay"\s*:\s*"([0-9.]+)s"', text)
+        if match:
+            delay = float(match.group(1))
+    if delay is None:
+        delay = 5.0
+    return delay if delay <= _MAX_RATE_LIMIT_WAIT_SECONDS else None
 
 
 class LLMResponseError(Exception):
@@ -76,7 +101,7 @@ class LLMClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def _post_with_retry(self, path: str, payload: dict) -> dict:
+    async def _post_with_retry(self, path: str, payload: dict, retry_rate_limit: bool = False) -> dict:
         """POST {base_url}{path} with the shared retry/backoff policy, return
         the parsed JSON response body. Shared by complete_json and embed."""
         headers = {"Authorization": f"Bearer {self.api_key}"}
@@ -90,6 +115,11 @@ class LLMClient:
                 response.raise_for_status()
                 break
             except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 429 and retry_rate_limit and not is_last_attempt:
+                    wait = _rate_limit_delay(exc.response)
+                    if wait is not None:
+                        await asyncio.sleep(wait)
+                        continue
                 if exc.response.status_code < 500 or is_last_attempt:
                     raise LLMResponseError(
                         f"LLM request to {path} failed: {exc}", status_code=exc.response.status_code
@@ -167,8 +197,6 @@ class LLMClient:
         response_format only guarantees the reply IS JSON, not its shape —
         callers must still validate the keys/values they expect.
         """
-        import re
-
         payload = {
             "model": model,
             "messages": [
@@ -178,7 +206,7 @@ class LLMClient:
             "response_format": {"type": "json_object"},
             "stream": False,
         }
-        body = await self._post_with_retry("/chat/completions", payload)
+        body = await self._post_with_retry("/chat/completions", payload, retry_rate_limit=True)
         self._record_usage(model, body)
 
         content = ""
