@@ -1,5 +1,16 @@
 The student got this problem wrong, but no specific misconception was detected — this is likely
 a slip rather than a systematic misunderstanding, so a small nudge is enough.
+The question, the reference steps and the student's answer are at the end of this message.
+
+Build a small canvas with this layout:
+1. a "note" block holding ONE short hint that points at the specific step the student most likely
+   got stuck on or skipped, WITHOUT performing that step for them. Stay encouraging — this is their
+   first or second try, not a failure.
+2. ONE visual block that helps with exactly that step: a "fraction_bar" or a "number_line" (only when
+   the problem is about fractions). It must not show the final answer.
+Do not add an "answer_input" block; the app shows its own answer box.
+
+{% include "_visual_spec_contract.j2" %}
 
 Question:
 {{ question }}
@@ -16,13 +27,3 @@ says:
 {{ student_answer }}
 <<<STUDENT_ANSWER_END>>>
 {% endif %}
-
-Build a small canvas with this layout:
-1. a "note" block holding ONE short hint that points at the specific step the student most likely
-   got stuck on or skipped, WITHOUT performing that step for them. Stay encouraging — this is their
-   first or second try, not a failure.
-2. ONE visual block that helps with exactly that step: a "fraction_bar" or a "number_line" (only when
-   the problem is about fractions). It must not show the final answer.
-Do not add an "answer_input" block; the app shows its own answer box.
-
-{% include "_visual_spec_contract.j2" %}

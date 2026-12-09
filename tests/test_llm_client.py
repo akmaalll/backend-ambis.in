@@ -236,3 +236,83 @@ async def test_complete_json_accumulates_usage_in_openai_and_deepseek_shapes():
         await client.complete_json("model", "sys", "user")
     assert client.usage_totals == {"calls": 3, "prompt_tokens": 150, "completion_tokens": 30, "cached_tokens": 100}
     await client.aclose()
+
+
+def _rate_limited_then_ok(first_response: httpx.Response):
+    responses = iter([first_response, httpx.Response(200, json={"choices": [{"message": {"content": '{"ok": true}'}}]})])
+    calls = []
+
+    def handler(_request):
+        calls.append(1)
+        return next(responses)
+
+    return handler, calls
+
+
+@pytest.mark.asyncio
+async def test_complete_json_retries_a_short_429_using_retry_after(monkeypatch):
+    waits = []
+
+    async def record_sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr("app.core.llm_client.asyncio.sleep", record_sleep)
+    handler, calls = _rate_limited_then_ok(httpx.Response(429, headers={"retry-after": "3"}, text="slow down"))
+    client = _client_with_handler(handler)
+    assert await client.complete_json("model", "sys", "user") == {"ok": True}
+    assert len(calls) == 2 and waits == [3.0]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_complete_json_reads_the_gemini_retry_delay_from_the_body(monkeypatch):
+    waits = []
+
+    async def record_sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr("app.core.llm_client.asyncio.sleep", record_sleep)
+    body = '{"error": {"details": [{"retryDelay": "7s"}]}}'
+    handler, _ = _rate_limited_then_ok(httpx.Response(429, text=body))
+    client = _client_with_handler(handler)
+    await client.complete_json("model", "sys", "user")
+    assert waits == [7.0]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_complete_json_does_not_retry_a_daily_quota_429(monkeypatch):
+    monkeypatch.setattr("app.core.llm_client.asyncio.sleep", _no_sleep)
+    handler, calls = _rate_limited_then_ok(httpx.Response(429, text='{"quotaId": "GenerateRequestsPerDayPerProjectPerModel"}'))
+    client = _client_with_handler(handler)
+    with pytest.raises(LLMResponseError) as info:
+        await client.complete_json("model", "sys", "user")
+    assert info.value.status_code == 429 and len(calls) == 1
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_complete_json_does_not_wait_for_a_long_retry_delay(monkeypatch):
+    monkeypatch.setattr("app.core.llm_client.asyncio.sleep", _no_sleep)
+    handler, calls = _rate_limited_then_ok(httpx.Response(429, headers={"retry-after": "120"}))
+    client = _client_with_handler(handler)
+    with pytest.raises(LLMResponseError):
+        await client.complete_json("model", "sys", "user")
+    assert len(calls) == 1
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_embed_never_retries_a_429_so_the_local_fallback_can_take_over(monkeypatch):
+    monkeypatch.setattr("app.core.llm_client.asyncio.sleep", _no_sleep)
+    calls = []
+
+    def handler(_request):
+        calls.append(1)
+        return httpx.Response(429, headers={"retry-after": "1"})
+
+    client = _client_with_handler(handler)
+    with pytest.raises(LLMResponseError) as info:
+        await client.embed(["x"], model="m")
+    assert info.value.status_code == 429 and len(calls) == 1
+    await client.aclose()
