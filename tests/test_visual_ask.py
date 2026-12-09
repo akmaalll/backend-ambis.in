@@ -77,7 +77,7 @@ async def test_question_is_delimited_as_untrusted_input():
 
 @pytest.mark.asyncio
 async def test_retrieved_chunks_ground_the_prompt_and_are_returned():
-    chunk = SimpleNamespace(content="Penjumlahan pecahan butuh penyebut yang sama.")
+    chunk = SimpleNamespace(content="Penjumlahan pecahan butuh penyebut yang sama.", metadata={}, similarity=0.7)
     service = VisualAskService(
         db=None, llm_client=FakeLLMClient(_valid_response()), retriever=FakeRetriever([chunk])
     )
@@ -143,6 +143,27 @@ def test_route_returns_the_visual(client):
     assert body["degraded"] is False
     assert body["visual"]["intervention_kind"] == "explanation"
     assert body["visual"]["blocks"][0]["type"] == "step_flow"
+
+
+def test_route_returns_book_sources_next_to_references(client, monkeypatch):
+    async def fake_search(self, query, top_k=2, threshold=None):
+        return [_book_chunk("1.4", [38, 39], text="KPK adalah kelipatan persekutuan terkecil.")]
+
+    monkeypatch.setattr("app.api.v1.services.visual_ask.CurriculumRetriever.search", fake_search)
+    app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient(_valid_response())
+
+    body = client.post("/api/v1/ask/visual", json={"question": "apa itu KPK?"}).json()
+
+    assert body["references"] == ["KPK adalah kelipatan persekutuan terkecil."]
+    assert body["sources"] == [{"label": "Buku Matematika Kelas VII, Bab 1", "bagian": "1.4", "halaman": [38, 39]}]
+
+
+def test_route_has_an_empty_sources_list_when_nothing_was_retrieved(client):
+    app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient(_valid_response())
+
+    body = client.post("/api/v1/ask/visual", json={"question": "tanpa rujukan"}).json()
+
+    assert body["sources"] == []
 
 
 def test_route_degrades_to_a_note_when_the_llm_keeps_failing(client):
@@ -221,3 +242,50 @@ async def test_cache_can_be_switched_off(monkeypatch):
     await service.process("KPK 12 dan 18 berapa?")
 
     assert len(llm_client.calls) == 2
+
+
+def _book_chunk(bagian, pages, text="isi", source="buku_kemdikbud_kelas7_bab1"):
+    return SimpleNamespace(
+        content=text, similarity=0.8, metadata={"source": source, "bagian": bagian, "halaman_cetak": pages, "role": "book_excerpt"}
+    )
+
+
+@pytest.mark.asyncio
+async def test_book_chunks_become_structured_sources_and_drafts_are_skipped():
+    chunks = [
+        _book_chunk("1.4", [38, 39]),
+        SimpleNamespace(content="draf", similarity=0.9, metadata={"source": "internal_draft"}),
+        _book_chunk("1.4", [38, 39]),
+        _book_chunk("1.7", [81, 81]),
+    ]
+    service = VisualAskService(db=None, llm_client=FakeLLMClient(_valid_response()), retriever=FakeRetriever(chunks))
+
+    result = await service.process("bagaimana KPK?")
+
+    assert result.sources == [
+        {"label": "Buku Matematika Kelas VII, Bab 1", "bagian": "1.4", "halaman": [38, 39]},
+        {"label": "Buku Matematika Kelas VII, Bab 1", "bagian": "1.7", "halaman": [81, 81]},
+    ]
+    assert len(result.references) == 4  # every chunk still grounds the prompt
+
+
+@pytest.mark.asyncio
+async def test_sources_are_capped_and_survive_the_cache():
+    chunks = [_book_chunk(f"1.{i}", [i, i]) for i in range(1, 6)]
+    service = VisualAskService(db=None, llm_client=FakeLLMClient(_valid_response()), retriever=FakeRetriever(chunks))
+
+    first = await service.process("cache sumber")
+    second = await service.process("cache sumber")
+
+    assert len(first.sources) == 3
+    assert second.sources == first.sources
+
+
+@pytest.mark.asyncio
+async def test_chunks_with_malformed_page_metadata_are_ignored():
+    chunks = [_book_chunk("1.4", None), _book_chunk(None, [1, 2]), _book_chunk("1.5", [1])]
+    service = VisualAskService(db=None, llm_client=FakeLLMClient(_valid_response()), retriever=FakeRetriever(chunks))
+
+    result = await service.process("metadata rusak")
+
+    assert result.sources == []

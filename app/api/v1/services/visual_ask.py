@@ -9,7 +9,7 @@ import hashlib
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,11 +66,42 @@ _ASK_SYSTEM_PROMPT = (
 )
 
 
+_SOURCE_LABELS = {"buku_kemdikbud_kelas7_bab1": "Buku Matematika Kelas VII, Bab 1"}
+_MAX_SOURCES = 3
+
+
 @dataclass
 class VisualAskResult:
     visual: VisualSpec
     references: list[str]
     processing_time_ms: int
+    sources: list[dict] = field(default_factory=list)
+
+
+def _sources_from(chunks) -> list[dict]:
+    """Book citations (section + printed page) for chunks that carry them; drafts have none."""
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for chunk in chunks:
+        meta = chunk.metadata or {}
+        pages, bagian = meta.get("halaman_cetak"), meta.get("bagian")
+        label = _SOURCE_LABELS.get(meta.get("source"))
+        if not (label and bagian and isinstance(pages, list) and len(pages) == 2):
+            continue
+        key = (bagian, pages[0], pages[1])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"label": label, "bagian": str(bagian), "halaman": [int(pages[0]), int(pages[1])]})
+    return out[:_MAX_SOURCES]
+
+
+def _log_ask(*, cache_hit: bool, refs: int, top1: float | None, attempts: int, ms: int, usage: dict | None) -> None:
+    # One greppable line per Ask; `usage` is the client's cumulative counter (diff two lines for a window).
+    logger.info(
+        "ask_visual cache_hit=%s refs=%d top1=%s attempts=%d ms=%d usage=%s",
+        cache_hit, refs, f"{top1:.3f}" if top1 is not None else "-", attempts, ms, usage,
+    )
 
 
 class VisualAskService:
@@ -84,13 +115,17 @@ class VisualAskService:
         cache_key = _cache_key(question)
         cached = _answer_cache.get(cache_key)
         if cached is not None:
+            elapsed = int((time.time() - start) * 1000)
+            _log_ask(cache_hit=True, refs=len(cached.references), top1=None, attempts=0, ms=elapsed, usage=None)
             return VisualAskResult(
                 visual=cached.visual,
                 references=cached.references,
-                processing_time_ms=int((time.time() - start) * 1000),
+                processing_time_ms=elapsed,
+                sources=cached.sources,
             )
 
         references: list[str] = []
+        chunks = []
         try:
             chunks = await self.retriever.search(question, top_k=settings.retrieval_top_k)
             references = [chunk.content for chunk in chunks]
@@ -107,7 +142,7 @@ class VisualAskService:
 
         feedback = ""
         last_error: VisualSpecError | None = None
-        for _ in range(_MAX_SPEC_ATTEMPTS):
+        for attempt in range(1, _MAX_SPEC_ATTEMPTS + 1):
             result = await self.llm_client.complete_json(
                 model=settings.llm_model_intervention,
                 system_prompt=_ASK_SYSTEM_PROMPT,
@@ -123,10 +158,16 @@ class VisualAskService:
                     "Return a corrected JSON object that follows every rule above."
                 )
                 continue
+            elapsed = int((time.time() - start) * 1000)
             result_obj = VisualAskResult(
                 visual=spec,
                 references=references,
-                processing_time_ms=int((time.time() - start) * 1000),
+                processing_time_ms=elapsed,
+                sources=_sources_from(chunks),
+            )
+            _log_ask(
+                cache_hit=False, refs=len(references), top1=chunks[0].similarity if chunks else None,
+                attempts=attempt, ms=elapsed, usage=getattr(self.llm_client, "usage_totals", None),
             )
             _answer_cache.set(cache_key, result_obj, settings.ask_cache_ttl_seconds)
             return result_obj

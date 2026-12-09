@@ -44,5 +44,6 @@ async def ask_visual(
     return VisualAskResponse(
         visual=result.visual.to_payload(),
         references=result.references,
+        sources=result.sources,
         processing_time_ms=result.processing_time_ms,
     )
