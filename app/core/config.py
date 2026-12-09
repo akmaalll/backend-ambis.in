@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     llm_model_intervention: str = "PLACEHOLDER_MODEL"
 
     # Embeddings
+    # Embeddings may live on a different provider than chat (e.g. chat on DeepSeek, which has no
+    # embeddings endpoint). Empty = reuse LLM_BASE_URL / LLM_API_KEY.
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
     embedding_model: str = "gemini-embedding-001"
     embedding_dimensions: int = 768
 
@@ -39,6 +43,10 @@ class Settings(BaseSettings):
     # between models; calibrated with rag-experiment/kalibrasi_threshold.py).
     retrieval_threshold_gemini: float = 0.65
     retrieval_threshold_local: float = 0.55
+    # Keyword (full-text) path used only when no embedding space is available. ts_rank_cd score.
+    retrieval_threshold_keyword: float = 0.5
+    # Chunks handed to the LLM as grounding (rag-experiment: the right chunk is often rank 2-3).
+    retrieval_top_k: int = 3
 
     # Multi-AI Provider Keys
     gemini_api_key: str = ""

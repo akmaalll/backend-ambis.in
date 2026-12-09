@@ -92,3 +92,34 @@ def test_from_settings_has_no_local_when_url_empty(monkeypatch):
 
 def test_space_columns_are_fixed_whitelist():
     assert embedding.SPACE_COLUMN == {"gemini": "embedding", "local": "embedding_local"}
+
+
+def test_embedding_endpoint_defaults_to_the_chat_provider(monkeypatch):
+    monkeypatch.setattr(embedding.settings, "llm_base_url", "http://chat/v1")
+    monkeypatch.setattr(embedding.settings, "llm_api_key", "chat-key")
+    monkeypatch.setattr(embedding.settings, "embedding_base_url", "")
+    monkeypatch.setattr(embedding.settings, "embedding_api_key", "")
+    assert embedding.embedding_endpoint() == ("http://chat/v1", "chat-key")
+
+
+def test_embedding_endpoint_uses_its_own_provider_when_configured(monkeypatch):
+    monkeypatch.setattr(embedding.settings, "llm_base_url", "http://chat/v1")
+    monkeypatch.setattr(embedding.settings, "llm_api_key", "chat-key")
+    monkeypatch.setattr(embedding.settings, "embedding_base_url", "http://emb/v1")
+    monkeypatch.setattr(embedding.settings, "embedding_api_key", "emb-key")
+    assert embedding.embedding_endpoint() == ("http://emb/v1", "emb-key")
+
+
+def test_router_uses_the_chat_client_for_embeddings_unless_a_separate_provider_is_set(monkeypatch):
+    chat = FakeClient()
+    monkeypatch.setattr(embedding.settings, "embedding_base_url", "")
+    monkeypatch.setattr(embedding.settings, "embedding_local_url", "")
+    assert EmbeddingRouter.from_settings(chat).primary is chat
+
+    monkeypatch.setattr(embedding.settings, "embedding_base_url", "http://emb/v1")
+    monkeypatch.setattr(embedding.settings, "embedding_api_key", "emb-key")
+    monkeypatch.setattr(embedding, "_primary_client", None)
+    router = EmbeddingRouter.from_settings(chat)
+    assert router.primary is not chat
+    assert router.primary.base_url == "http://emb/v1"
+    assert EmbeddingRouter.from_settings(chat).primary is router.primary  # one shared client

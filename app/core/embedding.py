@@ -19,6 +19,17 @@ logger = logging.getLogger(__name__)
 SPACE_COLUMN = {"gemini": "embedding", "local": "embedding_local"}
 
 _local_client: LLMClient | None = None
+_primary_client: LLMClient | None = None
+
+
+def _get_primary_client(chat_client: LLMClient) -> LLMClient:
+    global _primary_client
+    if not settings.embedding_base_url:
+        return chat_client
+    if _primary_client is None:
+        base_url, api_key = embedding_endpoint()
+        _primary_client = LLMClient(base_url=base_url, api_key=api_key)
+    return _primary_client
 
 
 def _get_local_client() -> LLMClient | None:
@@ -28,6 +39,14 @@ def _get_local_client() -> LLMClient | None:
     if _local_client is None:
         _local_client = LLMClient(base_url=settings.embedding_local_url, api_key="local", timeout=settings.embedding_local_timeout)
     return _local_client
+
+
+def embedding_endpoint() -> tuple[str, str]:
+    """(base_url, api_key) for the primary embedding provider; falls back to the chat provider."""
+    return (
+        settings.embedding_base_url or settings.llm_base_url,
+        settings.embedding_api_key or settings.llm_api_key,
+    )
 
 
 def should_fallback(exc: LLMResponseError) -> bool:
@@ -42,7 +61,9 @@ class EmbeddingRouter:
 
     @classmethod
     def from_settings(cls, primary: LLMClient) -> "EmbeddingRouter":
-        return cls(primary, _get_local_client())
+        """`primary` is the chat client; it is used for embeddings only when no separate
+        embedding provider is configured."""
+        return cls(_get_primary_client(primary), _get_local_client())
 
     async def embed(self, texts: list[str], kind: str = "query") -> tuple[str, list[list[float]]]:
         """Return (space, vectors). `kind` is "query" or "document"; only the

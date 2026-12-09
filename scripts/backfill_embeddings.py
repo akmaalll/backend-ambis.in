@@ -29,6 +29,7 @@ import sqlalchemy as sa
 
 from app.core.config import settings
 from app.core.database import async_session_factory
+from app.core.embedding import embedding_endpoint
 from app.core.llm_client import LLMClient
 
 _SELECT_SQL = "SELECT id, content FROM curriculum_chunks WHERE embedding IS NULL ORDER BY id"
@@ -89,14 +90,15 @@ async def backfill_local() -> None:
 
 
 async def backfill() -> None:
-    if not settings.llm_base_url:
+    base_url, api_key = embedding_endpoint()
+    if not base_url:
         print(
-            "SKIPPED — settings.llm_base_url is not configured.\n"
-            "Fill LLM_BASE_URL / LLM_API_KEY into .env (see .env.example), then re-run."
+            "SKIPPED — no embedding endpoint is configured.\n"
+            "Fill EMBEDDING_BASE_URL / EMBEDDING_API_KEY (or LLM_BASE_URL / LLM_API_KEY) into .env, then re-run."
         )
         return
 
-    llm_client = LLMClient(base_url=settings.llm_base_url, api_key=settings.llm_api_key)
+    llm_client = LLMClient(base_url=base_url, api_key=api_key)
     try:
         async with async_session_factory() as db:
             rows = (await db.execute(sa.text(_SELECT_SQL))).all()

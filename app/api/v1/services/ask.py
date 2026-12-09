@@ -67,7 +67,7 @@ class AskService:
         references: list[str] = []
         try:
             retriever = CurriculumRetriever(self.db, self._llm_client)
-            chunks = await retriever.search(request.question, top_k=2)
+            chunks = await retriever.search(request.question, top_k=settings.retrieval_top_k)
             references = [c.content for c in chunks]
         except Exception as exc:
             logger.warning("RAG retrieval failed (non-critical): %s", exc)

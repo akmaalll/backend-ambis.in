@@ -1,4 +1,5 @@
 import logging
+import re
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -10,6 +11,14 @@ from app.core.embedding import SPACE_COLUMN, EmbeddingRouter
 from app.core.llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
+
+_WORD = re.compile(r"\w+")
+# Question words and glue words that match almost every textbook chunk and drown the real terms.
+_STOPWORDS = frozenset(
+    "bagaimana bagaimanakah apa apakah siapa kenapa mengapa berapa cara itu ini yang dan atau dengan "
+    "dari untuk ada bisa dapat sudah belum aku saya kamu kalian adalah jadi lalu kalau jika maka agar "
+    "supaya tentang pada dalam oleh akan telah sama bukan tidak ceritakan tunjukkan langkah benar".split()
+)
 
 
 @dataclass
@@ -36,6 +45,11 @@ class CurriculumRetriever:
 
         try:
             space, vectors = await self.router.embed([query.strip()], kind="query")
+        except Exception as exc:
+            logger.warning("embedding unavailable (%s); falling back to keyword search", exc)
+            return await self._keyword_search(query, top_k)
+
+        try:
             if not vectors:
                 return []
             column = SPACE_COLUMN[space]  # fixed whitelist, never user input
@@ -74,4 +88,40 @@ class CurriculumRetriever:
             return chunks
         except Exception as exc:
             logger.warning("CurriculumRetriever search failed gracefully: %s", exc)
+            return []
+
+    async def _keyword_search(self, query: str, top_k: int, threshold: float | None = None) -> list[RetrievedChunk]:
+        """Full-text fallback (no embedding model): any query word may match (OR), ranked by ts_rank_cd."""
+        terms = sorted({w.lower() for w in _WORD.findall(query) if len(w) >= 2 and w.lower() not in _STOPWORDS})
+        if not terms:
+            return []
+        if threshold is None:
+            threshold = settings.retrieval_threshold_keyword
+        try:
+            result = await self.db.execute(
+                sa.text(
+                    """
+                    SELECT id, concept_id, content, metadata,
+                           round(ts_rank_cd(content_tsv, q)::numeric, 4) AS similarity
+                    FROM curriculum_chunks, to_tsquery('indonesian', :tsq) AS q
+                    WHERE content_tsv @@ q
+                    ORDER BY similarity DESC
+                    LIMIT :limit
+                    """
+                ),
+                {"tsq": " | ".join(terms), "limit": top_k},
+            )
+            return [
+                RetrievedChunk(
+                    id=row.id,
+                    concept_id=row.concept_id,
+                    content=row.content,
+                    similarity=float(row.similarity),
+                    metadata=row.metadata if isinstance(row.metadata, dict) else {},
+                )
+                for row in result.fetchall()
+                if float(row.similarity) >= threshold
+            ]
+        except Exception as exc:
+            logger.warning("keyword search failed gracefully: %s", exc)
             return []

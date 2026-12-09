@@ -216,3 +216,23 @@ async def test_embed_retries_on_5xx_then_succeeds(monkeypatch):
 def test_timeout_is_configurable():
     assert LLMClient(base_url="http://x/v1", api_key="k", timeout=123.0)._client.timeout.read == 123.0
     assert LLMClient(base_url="http://x/v1", api_key="k")._client.timeout.read == 30.0
+
+
+@pytest.mark.asyncio
+async def test_complete_json_accumulates_usage_in_openai_and_deepseek_shapes():
+    bodies = iter([
+        {"choices": [{"message": {"content": "{}"}}],
+         "usage": {"prompt_tokens": 100, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 60}}},
+        {"choices": [{"message": {"content": "{}"}}],
+         "usage": {"prompt_tokens": 50, "completion_tokens": 10, "prompt_cache_hit_tokens": 40}},
+        {"choices": [{"message": {"content": "{}"}}]},
+    ])
+
+    def handler(_request):
+        return httpx.Response(200, json=next(bodies))
+
+    client = _client_with_handler(handler)
+    for _ in range(3):
+        await client.complete_json("model", "sys", "user")
+    assert client.usage_totals == {"calls": 3, "prompt_tokens": 150, "completion_tokens": 30, "cached_tokens": 100}
+    await client.aclose()

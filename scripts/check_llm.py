@@ -17,6 +17,7 @@ import asyncio
 from uuid import uuid4
 
 from app.core.config import settings
+from app.core.embedding import embedding_endpoint
 from app.core.llm_client import LLMClient, LLMResponseError
 from app.models.curriculum import Exercise
 from app.tools.intervention_generator import InterventionGenerator
@@ -63,14 +64,21 @@ async def main() -> int:
             reply = await client.complete_json(
                 model=settings.llm_model_grading,
                 system_prompt="You reply with JSON only.",
-                user_prompt='Return exactly this JSON object: {"ok": true}',
+                user_prompt=(
+                    'Return a JSON object with the keys "topic" (a short string) and "steps" '
+                    "(an array of exactly 3 short strings) explaining how to add 1/2 and 1/3."
+                ),
             )
-            failures += not _report(reply.get("ok") is True, "chat + json_object", f"reply={reply}")
+            shape_ok = isinstance(reply.get("topic"), str) and isinstance(reply.get("steps"), list) and len(reply["steps"]) == 3
+            failures += not _report(shape_ok, "chat + json_object", f"keys={sorted(reply)}")
         except LLMResponseError as exc:
             failures += not _report(False, "chat + json_object", str(exc)[:200])
 
+        embed_url, embed_key = embedding_endpoint()
+        same_provider = (embed_url, embed_key) == (settings.llm_base_url, settings.llm_api_key)
+        embed_client = client if same_provider else LLMClient(embed_url, embed_key)
         try:
-            vectors = await client.embed(["pecahan"], model=settings.embedding_model, dimensions=settings.embedding_dimensions)
+            vectors = await embed_client.embed(["pecahan"], model=settings.embedding_model, dimensions=settings.embedding_dimensions)
             _report(len(vectors[0]) == settings.embedding_dimensions, "embeddings (non-critical)", f"dim={len(vectors[0])}")
         except LLMResponseError as exc:
             _report(False, "embeddings (non-critical: RAG/backfill only)", str(exc)[:200])
