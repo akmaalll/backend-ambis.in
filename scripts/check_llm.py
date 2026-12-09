@@ -64,9 +64,13 @@ async def main() -> int:
             reply = await client.complete_json(
                 model=settings.llm_model_grading,
                 system_prompt="You reply with JSON only.",
-                user_prompt='Return exactly this JSON object: {"ok": true}',
+                user_prompt=(
+                    'Return a JSON object with the keys "topic" (a short string) and "steps" '
+                    "(an array of exactly 3 short strings) explaining how to add 1/2 and 1/3."
+                ),
             )
-            failures += not _report(reply.get("ok") is True, "chat + json_object", f"reply={reply}")
+            shape_ok = isinstance(reply.get("topic"), str) and isinstance(reply.get("steps"), list) and len(reply["steps"]) == 3
+            failures += not _report(shape_ok, "chat + json_object", f"keys={sorted(reply)}")
         except LLMResponseError as exc:
             failures += not _report(False, "chat + json_object", str(exc)[:200])
 
