@@ -10,6 +10,7 @@ Every block may also carry an optional "caption" (max 140 chars). Block shapes:
 - fraction_bar (1-3 proper fractions drawn as shaded bars; numerator <= denominator <= 24):
   {"type": "fraction_bar", "rows": [{"label": "3/5", "numerator": 3, "denominator": 5}], "align_denominator": 20}
   "align_denominator" is optional; when present every row must convert to it exactly (3/5 -> 12/20 is fine).
+  A row "label" is at most 12 characters: only the fraction itself ("3/5") or one short word, never an equation.
 {% endif %}
 {% if "number_line" in allowed %}
 - number_line (fractions as strings "a/b" or whole numbers; points and arrows must stay between start and end):
@@ -48,6 +49,9 @@ RULES (a response that breaks any of them is rejected):
 - Write division with ÷ ("6 ÷ 2 = 3"), never with a colon ":" (reference material may use ":", but it is
   not allowed in "math"). Never put words such as "dan" or "bisa dibagi" in "math": put the words in
   "detail" and keep only the equation in "math" ("6 ÷ 2 = 3 ; 8 ÷ 2 = 4").
+- Division with a remainder: never write "sisa" (or "r") in "math", and never write "10 ÷ 4 = 2" for it (that
+  is false). Check it with a multiplication instead: "math": "4 x 2 + 2 = 10", and say "10 dibagi 4 hasilnya 2,
+  sisa 2" in "detail".
 - To write several equalities in one "math" field, separate them with ";" (never with a comma).
   Every equality you write MUST be arithmetically true.
 {% if allow_answer %}
