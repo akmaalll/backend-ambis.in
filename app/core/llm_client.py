@@ -20,9 +20,12 @@ retry/backoff logic. Note: not every OpenAI-compatible provider has
 """
 import asyncio
 import json
+import logging
 import math
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 _MAX_ATTEMPTS = 3
 _BASE_BACKOFF_SECONDS = 0.5
@@ -68,6 +71,7 @@ class LLMClient:
         # of a fresh TCP+TLS handshake per call — call aclose() when done
         # (app shutdown, or end of a one-off script like eval/run_eval.py).
         self._client = httpx.AsyncClient(timeout=timeout)
+        self.usage_totals = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -136,6 +140,26 @@ class LLMClient:
         except json.JSONDecodeError as exc:
             raise LLMResponseError(f"LLM endpoint returned invalid JSON: {exc}") from exc
 
+    def _record_usage(self, model: str, body: dict) -> None:
+        """Accumulate token usage reported by the provider (absent fields count as 0).
+
+        Cached prompt tokens: OpenAI shape `prompt_tokens_details.cached_tokens`,
+        DeepSeek shape `prompt_cache_hit_tokens`.
+        """
+        usage = body.get("usage") if isinstance(body, dict) else None
+        if not isinstance(usage, dict):
+            usage = {}
+        details = usage.get("prompt_tokens_details") or {}
+        cached = usage.get("prompt_cache_hit_tokens") or (details.get("cached_tokens") if isinstance(details, dict) else 0) or 0
+        prompt = usage.get("prompt_tokens") or 0
+        completion = usage.get("completion_tokens") or 0
+        totals = self.usage_totals
+        totals["calls"] += 1
+        totals["prompt_tokens"] += prompt
+        totals["completion_tokens"] += completion
+        totals["cached_tokens"] += cached
+        logger.debug("llm usage model=%s prompt=%s completion=%s cached=%s", model, prompt, completion, cached)
+
     async def complete_json(self, model: str, system_prompt: str, user_prompt: str) -> dict:
         """POST {base_url}/chat/completions with response_format=json_object,
         return the parsed JSON body of choices[0].message.content.
@@ -155,6 +179,7 @@ class LLMClient:
             "stream": False,
         }
         body = await self._post_with_retry("/chat/completions", payload)
+        self._record_usage(model, body)
 
         content = ""
         try:
