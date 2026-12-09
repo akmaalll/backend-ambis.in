@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     # between models; calibrated with rag-experiment/kalibrasi_threshold.py).
     retrieval_threshold_gemini: float = 0.65
     retrieval_threshold_local: float = 0.55
+    # Keyword (full-text) path used only when no embedding space is available. ts_rank_cd score.
+    retrieval_threshold_keyword: float = 0.5
+    # Chunks handed to the LLM as grounding (rag-experiment: the right chunk is often rank 2-3).
+    retrieval_top_k: int = 3
 
     # Multi-AI Provider Keys
     gemini_api_key: str = ""

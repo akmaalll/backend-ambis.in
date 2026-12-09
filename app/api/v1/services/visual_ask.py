@@ -56,7 +56,7 @@ class VisualAskService:
 
         references: list[str] = []
         try:
-            chunks = await self.retriever.search(question, top_k=2)
+            chunks = await self.retriever.search(question, top_k=settings.retrieval_top_k)
             references = [chunk.content for chunk in chunks]
         except Exception as exc:
             logger.warning("RAG retrieval failed (non-critical): %s", exc)
