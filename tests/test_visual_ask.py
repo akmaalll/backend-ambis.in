@@ -162,3 +162,62 @@ def test_route_rejects_an_overlong_question(client):
     response = client.post("/api/v1/ask/visual", json={"question": "x" * 501})
 
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_same_question_is_answered_from_cache_without_llm_or_retrieval():
+    llm_client = FakeLLMClient(_valid_response())
+    retriever = FakeRetriever()
+    searches = []
+    original = retriever.search
+
+    async def counting_search(*args, **kwargs):
+        searches.append(1)
+        return await original(*args, **kwargs)
+
+    retriever.search = counting_search
+    service = VisualAskService(db=None, llm_client=llm_client, retriever=retriever)
+
+    first = await service.process("KPK 12 dan 18 berapa?")
+    second = await service.process("  kpk 12  DAN 18 berapa ")
+
+    assert len(llm_client.calls) == 1 and len(searches) == 1
+    assert second.visual is first.visual and second.references == first.references
+
+
+@pytest.mark.asyncio
+async def test_different_numbers_are_never_served_from_the_cache():
+    llm_client = FakeLLMClient(_valid_response())
+    service = VisualAskService(db=None, llm_client=llm_client, retriever=FakeRetriever())
+
+    await service.process("KPK 12 dan 18 berapa?")
+    await service.process("KPK 12 dan 15 berapa?")
+
+    assert len(llm_client.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_generation_is_not_cached(monkeypatch):
+    bad = {"title": "x", "blocks": []}
+    llm_client = FakeLLMClient(bad, bad, bad, _valid_response())
+    service = VisualAskService(db=None, llm_client=llm_client, retriever=FakeRetriever())
+
+    with pytest.raises(LLMResponseError):
+        await service.process("soal gagal")
+    result = await service.process("soal gagal")
+
+    assert result.visual.intervention_kind == "explanation"
+
+
+@pytest.mark.asyncio
+async def test_cache_can_be_switched_off(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "ask_cache_ttl_seconds", 0)
+    llm_client = FakeLLMClient(_valid_response())
+    service = VisualAskService(db=None, llm_client=llm_client, retriever=FakeRetriever())
+
+    await service.process("KPK 12 dan 18 berapa?")
+    await service.process("KPK 12 dan 18 berapa?")
+
+    assert len(llm_client.calls) == 2

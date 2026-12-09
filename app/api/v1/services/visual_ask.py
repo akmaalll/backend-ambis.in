@@ -5,7 +5,9 @@ attempts/interventions tables. Retrieval grounding is best-effort, same as AskSe
 An invalid spec is retried once with the rejection reason, then raises LLMResponseError
 so the route can fall back to a single friendly note.
 """
+import hashlib
 import logging
+import re
 import time
 from dataclasses import dataclass
 
@@ -15,6 +17,7 @@ from app.api.v1.services.retriever import CurriculumRetriever
 from app.core.config import settings
 from app.core.llm_client import LLMClient, LLMResponseError
 from app.core.prompts import render_prompt
+from app.core.ttl_cache import TTLCache
 from app.core.visual_spec import (
     ALLOWED_BLOCKS,
     SPEC_VERSION,
@@ -26,6 +29,30 @@ from app.core.visual_spec import (
 logger = logging.getLogger(__name__)
 
 _MAX_SPEC_ATTEMPTS = 3
+
+_answer_cache: TTLCache["VisualAskResult"] = TTLCache(max_entries=256)
+_template_fingerprint: str | None = None
+
+
+def clear_answer_cache() -> None:
+    _answer_cache.clear()
+
+
+def _normalize_question(question: str) -> str:
+    """Case, spacing and trailing punctuation do not change the question; digits do."""
+    return re.sub(r"\s+", " ", question.casefold()).strip().rstrip("?!. ").strip()
+
+
+def _cache_key(question: str) -> str:
+    # Fingerprint of the static prompt: editing the template invalidates old answers.
+    global _template_fingerprint
+    if _template_fingerprint is None:
+        static = render_prompt(
+            "ask_visual", question="", references=[], allowed=sorted(ALLOWED_BLOCKS["explanation"] - {"answer_input"}), allow_answer=True
+        )
+        _template_fingerprint = hashlib.sha256((static + _ASK_SYSTEM_PROMPT).encode()).hexdigest()[:16]
+    raw = "|".join([_normalize_question(question), settings.llm_model_intervention, SPEC_VERSION, _template_fingerprint])
+    return hashlib.sha256(raw.encode()).hexdigest()
 
 _ASK_SYSTEM_PROMPT = (
     "You are a warm, patient tutor for Indonesian middle-school (SMP) students. "
@@ -53,6 +80,15 @@ class VisualAskService:
 
     async def process(self, question: str) -> VisualAskResult:
         start = time.time()
+
+        cache_key = _cache_key(question)
+        cached = _answer_cache.get(cache_key)
+        if cached is not None:
+            return VisualAskResult(
+                visual=cached.visual,
+                references=cached.references,
+                processing_time_ms=int((time.time() - start) * 1000),
+            )
 
         references: list[str] = []
         try:
@@ -87,11 +123,13 @@ class VisualAskService:
                     "Return a corrected JSON object that follows every rule above."
                 )
                 continue
-            return VisualAskResult(
+            result_obj = VisualAskResult(
                 visual=spec,
                 references=references,
                 processing_time_ms=int((time.time() - start) * 1000),
             )
+            _answer_cache.set(cache_key, result_obj, settings.ask_cache_ttl_seconds)
+            return result_obj
 
         raise LLMResponseError(
             f"visual ask failed validation after {_MAX_SPEC_ATTEMPTS} attempts: {last_error}"
